@@ -105,6 +105,9 @@ class ProcessDatasetUseCase:
         start_time = time.time()
 
         try:
+            # Step 0: Load the sheet rules of every enabled step before any LLM call (FR-SDD-074)
+            self.prompt_manager.preload(self._prompts_in_use())
+
             # Step 1: Load data
             logger.debug('Step 1: Loading data...')
 
@@ -154,6 +157,19 @@ class ProcessDatasetUseCase:
                 extra={'source': source, 'resource_id': resource_id},
             )
             raise DataProcessingError(f'Dataset processing failed: {e}')
+
+    def _prompts_in_use(self) -> List[str]:
+        """Prompt categories used by the enabled LLM steps."""
+        prompts = []
+        if self.pii_llm is not None:
+            prompts.append('pii_detection')
+        if self.pii_reflection_llm is not None:
+            prompts.append('pii_reflection')
+        if self.non_pii_llm is not None:
+            prompts += ['non_pii_classification', 'non_pii_classification/default']
+        if self.readme_llm is not None:
+            prompts.append('readme_scan')
+        return prompts
 
     def _is_readme_sheet(self, sheet_name: str) -> bool:
         """Check if sheet is a README/metadata sheet."""

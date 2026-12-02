@@ -147,9 +147,6 @@ Any new feature request for this project must follow this order:
 - [x] FR-SDD-059: Exclude organization email addresses from README scan PII detection.
   - Expected behavior: The README scan prompt instructs the model to ignore organization-level/functional email addresses (such as contact/info/data mailboxes of an organization) and only flag personal/individual email addresses tied to an identifiable individual.
 
-- [x] FR-SDD-060: Unified prompt rule integration from Excel / Google Sheets ordered by section_id.
-  - Expected behavior: Prompt strategies for all 5 prompt categories (`personal_data_detection`, `personal_data_reflection`, `non_personal_data_classificatio`, `non_personal_data_default_class`, `readme`) load rules dynamically from Google Sheets or local Excel workbook (`prompts_dev.xlsx`). Enabled rows (`enabled` is true) are strictly ordered by `section_id` using numerical/float parsing, and formatted into template rules without code duplication.
-
 ### Persistence and outputs
 
 - [x] FR-SDD-040: Results must be persisted either to CKAN or local output depending on runtime mode.
@@ -221,17 +218,12 @@ Any new feature request for this project must follow this order:
     re-identification via email" criterion. This mirrors
     the exclusion already applied in the README scan prompt (FR-SDD-059) but was missing from the table-level
     reflection path that most data-column emails actually go through.
-- [x] FR-SDD-068: Dynamic Google Sheets PII Detection Prompt Integration.
-  - Expected behavior: The system supports fetching PII detection prompt instructions and entity definitions from a Google Sheet (`PII detection` worksheet). The sheet contains `section_id`, `type`, and `content` columns. Rows are combined in order of `section_id` to construct a Jinja template accepting `column_name` and `sample_values`. Strategy setting `PII_PROMPT_STRATEGY` dynamically defaults to `'google_sheets'` when `PII_DETECTION_GOOGLE_SHEET_URL` environment variable is provided, and defaults to `'local'` when omitted. If Google Sheets is unavailable or fetching fails, the system safely falls back to local Jinja prompt templates.
 
-- [x] FR-SDD-069: Dynamic Google Sheets PII Reflection Prompt Integration.
-  - Expected behavior: The system supports fetching PII reflection prompt instructions, evaluation steps, and schema requirements from a Google Sheet (`PII Reflection` worksheet). The sheet contains `section_id`, `type`, and `content` columns. Rows are combined in order of `section_id` to construct a Jinja template accepting metadata and `table_markdown`. Strategy setting `PII_REFLECTION_PROMPT_STRATEGY` dynamically defaults to `'google_sheets'` when `PII_REFLECTION_GOOGLE_SHEET_URL` environment variable is provided, and defaults to `'local'` when omitted. If Google Sheets is unavailable or fetching fails, the system safely falls back to local Jinja prompt templates.
+- [x] FR-SDD-073: Prompt rules from Google Sheets.
+  - Expected behavior: The latest templates of the five prompts (`pii_detection`, `pii_reflection`, `non_pii_classification`, `non_pii_classification/default`, `readme_scan`) take their rule text from the tabs `personal_data_detection`, `personal_data_reflection`, `non_personal_data_classificatio`, `non_personal_data_default_class` and `readme` (or a longer tab name starting with these) of the sheet at `GOOGLE_SHEET_URL` (default `https://docs.google.com/spreadsheets/d/1vbn0d3tqZB0dGJTUdBPfn-oRU9m7xPeIwjXH4HW0eYI/edit`), which also holds the ISP rules and replaces `ISP_GOOGLE_SHEET_URL`. Enabled rows (`section_id`, `enabled`, `category`, `content`) are used in `section_id` order and placed by `category` (`entities`, `Definition`, `Administrative Levels Guidelines`, `Data Granularity`; any other category is a rule). Detection needs an `entities` row and reflection a `Definition` row.
 
-- [x] FR-SDD-070: Cache loaded PII prompts and rules in Redis store.
-  - Expected behavior: When running with worker mode / Redis store enabled, the loaded template strings and parsed prompt rules for all prompt categories (with key suffix `_rules`) are cached in Redis with a TTL of 12 hours (`expire_in_seconds=43200`), avoiding redundant Google Sheets calls across worker instances and process restarts.
-
-- [x] FR-SDD-071: Unified environment-configurable Google Sheets URL.
-  - Expected behavior: The pipeline consolidates all Google Sheet URL configuration under a single environment variable `GOOGLE_SHEET_URL` (defaulting to the central spreadsheet URL `https://docs.google.com/spreadsheets/d/1vbn0d3tqZB0dGJTUdBPfn-oRU9m7xPeIwjXH4HW0eYI/edit`), removing separate URL variables (`ISP_GOOGLE_SHEET_URL`, `PROMPTS_GOOGLE_SHEET_URL`, `PII_DETECTION_GOOGLE_SHEET_URL`, `PII_REFLECTION_GOOGLE_SHEET_URL`) so that changing `GOOGLE_SHEET_URL` updates the spreadsheet source across ISP retrieval and all prompt strategies uniformly in different environments.
+- [x] FR-SDD-074: Prompt rules loading when the sheet is unavailable.
+  - Expected behavior: Each worker reads a tab once and keeps it in memory; each successful read is also saved in Redis for 30 days (key per spreadsheet ID and tab). Before any LLM call for a resource, the rules of all enabled steps are loaded. If a tab can't be read or is invalid, the Redis copy is used; without it, the resource is not processed: nothing is written to CKAN, the Slack processing-error alert (FR-SDD-050) is sent, and the event is not retried.
 
 ## Notes for implementers
 

@@ -16,12 +16,12 @@ Follow these exact steps:
 3. **Assign the sensitivity level** based on those columns only.
 
 A dataset is considered:
-{% for rule in active_rules %}{% if rule.category == 'Definition' or (rule.section_id is defined and rule.section_id|string in ['1', '1.0', '2', '2.0', '3', '3.0']) %}
+{% for rule in active_rules %}{% if rule.category == 'Definition' %}
 - {{ rule.content }}
 {% endif %}{% endfor %}
 
 Important rules:
-{% for rule in active_rules %}{% if rule.category != 'Definition' and (rule.section_id is not defined or rule.section_id|string not in ['1', '1.0', '2', '2.0', '3', '3.0']) %}
+{% for rule in active_rules %}{% if rule.category != 'Definition' %}
 - {{ rule.content }}
 {% endif %}{% endfor %}
 

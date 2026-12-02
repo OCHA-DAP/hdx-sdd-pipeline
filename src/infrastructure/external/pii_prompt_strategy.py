@@ -1,35 +1,23 @@
-"""Strategy for loading and rendering prompts from Google Sheets with local Excel fallback."""
+"""Strategy for loading prompt rules from Google Sheets, with a Redis backup copy (FR-SDD-073, FR-SDD-074)."""
 
 import logging
-import os
-from pathlib import Path
+import re
 from typing import Dict, Any, List, Optional, Tuple
-from jinja2 import Environment
 from config.config import get_config
+from src.domain.exceptions import ExternalServiceError
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_EXCEL_PATH = 'src/prompts/prompts_dev.xlsx'
+REQUIRED_COLUMNS = ('section_id', 'enabled', 'category', 'content')
 
-WORKSHEET_ALIASES: Dict[str, List[str]] = {
-    'personal_data_detection': ['personal_data_detection', 'pii detection', 'pii_detection', 'detection'],
-    'personal_data_reflection': ['personal_data_reflection', 'pii reflection', 'pii_reflection', 'reflection'],
-    'non_personal_data_classificatio': [
-        'non_personal_data_classificatio',
-        'non_personal_data_classification',
-        'non-pii classification',
-        'non_pii_classification',
-        'non_pii',
-    ],
-    'non_personal_data_default_class': [
-        'non_personal_data_default_class',
-        'non_personal_data_default_classification',
-        'non-pii default',
-        'non_pii_default',
-        'default',
-    ],
-    'readme': ['readme', 'readme scan', 'readme_scan'],
+# Without these categories a core block of the prompt would render empty.
+REQUIRED_CATEGORIES: Dict[str, str] = {
+    'personal_data_detection': 'entities',
+    'personal_data_reflection': 'Definition',
 }
+
+# The Redis store always sets an expiry, so the backup copy is kept for 30 days.
+BACKUP_TTL_SECONDS = 30 * 24 * 60 * 60
 
 
 def _parse_section_id(val: Any) -> Tuple[int, Any]:
@@ -45,42 +33,37 @@ def _parse_section_id(val: Any) -> Tuple[int, Any]:
             return (1, s)
 
 
+def _spreadsheet_id(url: str) -> str:
+    match = re.search(r'/spreadsheets/d/([A-Za-z0-9_-]+)', url or '')
+    return match.group(1) if match else (url or '')
+
+
 class SpreadsheetPromptStrategy:
     """
-    Unified strategy to retrieve prompt rules from Google Sheets with local Excel fallback.
+    Unified strategy to retrieve prompt rules from Google Sheets, with a Redis backup copy.
 
-    Reads a worksheet matching `worksheet_name` or its aliases, filters out rows where `enabled` is False,
-    sorts strictly by `section_id`, and extracts content rules into template strings or dictionaries.
+    Reads the worksheet named (or starting with) `worksheet_name`, filters out rows where `enabled` is False,
+    and sorts strictly by `section_id`. The rules are read once and kept in memory for the life of the worker;
+    each successful read also saves a backup copy in Redis, used when a later read fails (FR-SDD-074).
     """
 
     def __init__(
         self,
         worksheet_name: str,
         spreadsheet_url: Optional[str] = None,
-        excel_path: Optional[str] = None,
         store: Optional[Any] = None,
         cache_key: Optional[str] = None,
     ):
         self.worksheet_name = worksheet_name
         self.spreadsheet_url = spreadsheet_url or get_config().GOOGLE_SHEET_URL
-        self.excel_path = excel_path or os.getenv('PROMPTS_EXCEL_PATH', DEFAULT_EXCEL_PATH)
         self.store = store
         self.cache_key = cache_key or f'prompt_cache_{worksheet_name}'
-        self.rules_cache_key = f'{self.cache_key}_rules'
-        self._cached_template_str: Optional[str] = None
+        self.rules_cache_key = f'{self.cache_key}_rules:{_spreadsheet_id(self.spreadsheet_url)}'
         self._cached_rules: Optional[List[Dict[str, Any]]] = None
-        self._jinja_env = Environment(trim_blocks=True, lstrip_blocks=True)
 
     def _matches_worksheet_name(self, title: str) -> bool:
-        t_clean = title.strip().lower()
-        ws_clean = self.worksheet_name.strip().lower()
-        if t_clean == ws_clean or t_clean.startswith(ws_clean):
-            return True
-        aliases = WORKSHEET_ALIASES.get(ws_clean, [ws_clean])
-        for alias in aliases:
-            if t_clean == alias or t_clean.startswith(alias):
-                return True
-        return False
+        # Excel exports cut tab names to 31 characters, so a longer live tab name may start with worksheet_name
+        return title.strip().lower().startswith(self.worksheet_name.strip().lower())
 
     def _fetch_from_google_sheets(self) -> Optional[List[List[Any]]]:
         if not self.spreadsheet_url:
@@ -105,70 +88,49 @@ class SpreadsheetPromptStrategy:
             logger.warning(f'Failed to fetch prompt rules from Google Sheet ({self.worksheet_name}): {e}')
             return None
 
-    def _fetch_from_local_excel(self) -> Optional[List[List[Any]]]:
-        excel_file = Path(self.excel_path)
-        if not excel_file.exists():
-            logger.warning(f'Local Excel fallback file not found at: {self.excel_path}')
-            return None
-        try:
-            import openpyxl
-
-            wb = openpyxl.load_workbook(str(excel_file), data_only=True)
-            target_sheet = None
-            for sname in wb.sheetnames:
-                if self._matches_worksheet_name(sname):
-                    target_sheet = wb[sname]
-                    break
-            if target_sheet is None:
-                logger.warning(f'No matching sheet in Excel file "{self.excel_path}" for "{self.worksheet_name}"')
-                return None
-
-            values = list(target_sheet.iter_rows(values_only=True))
-            return values
-        except Exception as e:
-            logger.error(f'Failed to read local Excel fallback file ({self.excel_path}): {e}')
-            return None
-
     def load_rows(self, force_refresh: bool = False) -> Optional[List[List[Any]]]:
-        """Fetch raw rows: first try Google Sheets, then fallback to local Excel."""
+        """Fetch the raw rows of the worksheet from Google Sheets."""
         values = self._fetch_from_google_sheets()
         if values:
             logger.info(f'Loaded prompt rules for "{self.worksheet_name}" from Google Sheets.')
-            return values
-
-        logger.info(f'Attempting local Excel fallback for "{self.worksheet_name}".')
-        values = self._fetch_from_local_excel()
-        if values:
-            logger.info(f'Loaded prompt rules for "{self.worksheet_name}" from local Excel ({self.excel_path}).')
-            return values
-
-        return None
+        return values
 
     def load_rules(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
-        """Parse, filter by enabled, and sort strictly by section_id."""
+        """
+        Return the rules from memory, else from Google Sheets, else from the Redis backup copy.
+
+        Raises:
+            ExternalServiceError: If the worksheet can't be read or is invalid and there is no backup copy
+        """
         if self._cached_rules is not None and not force_refresh:
             return self._cached_rules
 
-        if self.store and not force_refresh:
-            try:
-                get_fn = getattr(self.store, 'get_object', getattr(self.store, 'get', None))
-                cached_rules = get_fn(self.rules_cache_key) if get_fn else None
-                if cached_rules:
-                    logger.info(f'Loaded prompt rules for "{self.worksheet_name}" from Redis cache.')
-                    self._cached_rules = cached_rules
-                    return self._cached_rules
-            except Exception as e:
-                logger.error(f'Failed to load prompt rules from Redis cache: {e}')
+        parsed_rules = self._parse_rules(self.load_rows(force_refresh=force_refresh))
+        if parsed_rules:
+            self._save_backup(parsed_rules)
+        else:
+            parsed_rules = self._load_backup()
+            if not parsed_rules:
+                raise ExternalServiceError(
+                    f'Prompt rules for "{self.worksheet_name}" could not be loaded from Google Sheets '
+                    'and there is no backup copy in Redis'
+                )
+            logger.warning(f'Using the Redis backup copy of the prompt rules for "{self.worksheet_name}".')
 
-        values = self.load_rows(force_refresh=force_refresh)
+        self._cached_rules = parsed_rules
+        return self._cached_rules
+
+    def _parse_rules(self, values: Optional[List[List[Any]]]) -> List[Dict[str, Any]]:
+        """Parse, filter by enabled, and sort strictly by section_id. Returns [] if the worksheet is invalid."""
         if not values or len(values) < 2:
             return []
 
         header = [str(h).strip().lower() if h is not None else '' for h in values[0]]
         rows = values[1:]
 
-        if 'content' not in header:
-            logger.error(f'Worksheet "{self.worksheet_name}" is missing required column "content"')
+        missing = [column for column in REQUIRED_COLUMNS if column not in header]
+        if missing:
+            logger.error(f'Worksheet "{self.worksheet_name}" is missing required column(s): {", ".join(missing)}')
             return []
 
         content_idx = header.index('content')
@@ -200,98 +162,31 @@ class SpreadsheetPromptStrategy:
                     if section_id_idx is not None and section_id_idx < len(r):
                         rule_obj['section_id'] = r[section_id_idx]
                     if category_idx is not None and category_idx < len(r):
-                        rule_obj['category'] = r[category_idx]
+                        rule_obj['category'] = str(r[category_idx] or '').strip()
                     if qa_notes_idx is not None and qa_notes_idx < len(r):
                         rule_obj['qa_notes'] = r[qa_notes_idx]
                     parsed_rules.append(rule_obj)
 
-        self._cached_rules = parsed_rules
+        required = REQUIRED_CATEGORIES.get(self.worksheet_name)
+        if required and not any(rule.get('category') == required for rule in parsed_rules):
+            logger.error(f'Worksheet "{self.worksheet_name}" has no enabled "{required}" row')
+            return []
 
-        if self.store and self.rules_cache_key and parsed_rules:
-            try:
-                set_fn = getattr(self.store, 'set_object', getattr(self.store, 'set', None))
-                if set_fn:
-                    set_fn(self.rules_cache_key, parsed_rules, expire_in_seconds=60 * 60 * 12)
-            except Exception as e:
-                logger.error(f'Failed to set prompt rules in Redis cache: {e}')
+        return parsed_rules
 
-        return self._cached_rules
-
-    def load_template_string(self, force_refresh: bool = False) -> Optional[str]:
-        if self._cached_template_str is not None and not force_refresh:
-            return self._cached_template_str
-
-        if self.store and not force_refresh:
-            try:
-                get_fn = getattr(self.store, 'get_object', getattr(self.store, 'get', None))
-                cached_val = get_fn(self.cache_key) if get_fn else None
-                if cached_val:
-                    self._cached_template_str = cached_val
-                    return self._cached_template_str
-            except Exception as e:
-                logger.error(f'Failed to load prompt template from Redis cache: {e}')
-
-        rules = self.load_rules(force_refresh=force_refresh)
-        if not rules:
-            return None
-
-        prompt_parts = [r['content'] for r in rules]
-        template_str = '\n\n'.join(prompt_parts)
-        self._cached_template_str = template_str
-
-        if self.store and self.cache_key:
-            try:
-                set_fn = getattr(self.store, 'set_object', getattr(self.store, 'set', None))
-                if set_fn:
-                    set_fn(self.cache_key, template_str, expire_in_seconds=60 * 60 * 12)
-            except Exception as e:
-                logger.error(f'Failed to set prompt template in Redis cache: {e}')
-
-        return self._cached_template_str
-
-    def render(self, context: Dict[str, Any], force_refresh: bool = False) -> Optional[str]:
-        template_str = self.load_template_string(force_refresh=force_refresh)
-        if not template_str:
+    def _load_backup(self) -> Optional[List[Dict[str, Any]]]:
+        if not self.store:
             return None
         try:
-            template = self._jinja_env.from_string(template_str)
-            return template.render(**context)
+            return self.store.get_object(self.rules_cache_key)
         except Exception as e:
-            logger.error(f'Failed to render prompt template for "{self.worksheet_name}": {e}')
+            logger.error(f'Failed to load the prompt rules backup from Redis: {e}')
             return None
 
-
-class GoogleSheetsPIIPromptStrategy(SpreadsheetPromptStrategy):
-    """Backward compatible class for PII detection prompt strategy that sorts rules strictly by section_id."""
-
-    def __init__(
-        self,
-        spreadsheet_url: Optional[str] = None,
-        worksheet_name: str = 'PII detection',
-        store: Optional[Any] = None,
-        cache_key: str = 'pii_detection_prompt_cache',
-    ):
-        super().__init__(
-            worksheet_name=worksheet_name,
-            spreadsheet_url=spreadsheet_url,
-            store=store,
-            cache_key=cache_key,
-        )
-
-
-class GoogleSheetsPIIReflectionPromptStrategy(SpreadsheetPromptStrategy):
-    """Backward compatible class for PII reflection prompt strategy that sorts rules strictly by section_id."""
-
-    def __init__(
-        self,
-        spreadsheet_url: Optional[str] = None,
-        worksheet_name: str = 'PII reflection',
-        store: Optional[Any] = None,
-        cache_key: str = 'pii_reflection_prompt_cache',
-    ):
-        super().__init__(
-            worksheet_name=worksheet_name,
-            spreadsheet_url=spreadsheet_url,
-            store=store,
-            cache_key=cache_key,
-        )
+    def _save_backup(self, parsed_rules: List[Dict[str, Any]]) -> None:
+        if not self.store:
+            return
+        try:
+            self.store.set_object(self.rules_cache_key, parsed_rules, expire_in_seconds=BACKUP_TTL_SECONDS)
+        except Exception as e:
+            logger.error(f'Failed to save the prompt rules backup to Redis: {e}')

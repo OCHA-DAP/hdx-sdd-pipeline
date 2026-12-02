@@ -405,14 +405,7 @@ class GoogleSheetsISPStrategy:
             try:
                 worksheet = spreadsheet.worksheet('readme_isp')
             except Exception:
-                try:
-                    worksheet = spreadsheet.worksheet('ReadMe')
-                except Exception:
-                    ws_matching = [w for w in spreadsheet.worksheets() if 'readme' in w.title.lower()]
-                    if ws_matching:
-                        worksheet = ws_matching[0]
-                    else:
-                        raise
+                worksheet = spreadsheet.worksheet('ReadMe')
             values = worksheet.get_all_values()
         except Exception as e:
             logger.error(f'Failed to read ReadMe/readme_isp worksheet: {e}')
