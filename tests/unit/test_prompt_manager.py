@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from jinja2 import TemplateNotFound
 
+from src.domain.exceptions import ExternalServiceError
 from src.shared.utils.prompt_manager import PromptManager
 
 
@@ -153,15 +154,25 @@ class TestPromptManager:
                 with pytest.raises(FileNotFoundError, match='No versions found'):
                     manager.get_prompt('non_pii_classification')
 
-    def test_get_spreadsheet_strategy_local_caching(self, monkeypatch):
-        """Test that local strategy is disabled and cached."""
-        monkeypatch.setenv('PII_PROMPT_STRATEGY', 'local')
-        monkeypatch.setenv('PII_REFLECTION_PROMPT_STRATEGY', 'local')
+    def test_get_prompt_places_sheet_rules_by_category(self):
+        """Entities and definitions get their own block; other categories form the rules list (FR-SDD-073)."""
+        manager = PromptManager()
 
-        with patch('pathlib.Path.exists', return_value=True):
-            manager = PromptManager()
-            assert manager._get_spreadsheet_strategy('pii_detection') is None
-            assert manager._spreadsheet_strategies.get('pii_detection') is False
+        detection = manager.get_prompt('pii_detection', context={'column_name': 'Phone', 'sample_values': []})
+        reflection = manager.get_prompt('pii_reflection', context={'table_markdown': '| a |'})
 
-            assert manager._get_spreadsheet_strategy('pii_reflection') is None
-            assert manager._spreadsheet_strategies.get('pii_reflection') is False
+        assert '\nPERSON_NAME, EMAIL_ADDRESS, PHONE_NUMBER\n' in detection
+        assert '- A date is None UNLESS it is a date of birth of a person.' in detection
+        definitions, rules = reflection.split('A dataset is considered:')[1].split('Important rules:')
+        assert '- NON_SENSITIVE if it cannot reasonably be used' in definitions
+        assert '- Organization email addresses are not personal data.' in rules
+
+    def test_preload_raises_when_sheet_rules_are_unavailable(self):
+        """Preload fails when a worksheet can't be read and has no backup copy (FR-SDD-074)."""
+        manager = PromptManager()
+        strategy = Mock()
+        strategy.load_rules.side_effect = ExternalServiceError('sheet unavailable')
+
+        with patch.object(manager, '_get_spreadsheet_strategy', return_value=strategy):
+            with pytest.raises(ExternalServiceError):
+                manager.preload(['pii_detection'])

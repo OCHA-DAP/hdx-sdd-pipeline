@@ -74,6 +74,27 @@ def test_process_event_success(mock_config, mock_pipeline_factory, mock_ckan_cli
     processor._save_to_ckan.assert_called_once()
 
 
+def test_process_event_pipeline_failure_alerts_slack_without_saving(
+    mock_config, mock_pipeline_factory, mock_ckan_client
+):
+    """A resource aborted because its prompt rules are unavailable (FR-SDD-074) is not written to CKAN."""
+    from src.domain.exceptions import DataProcessingError
+
+    processor = EventProcessor()
+    processor.ckan.resource_show.return_value = {'download_url': 'http://example.com/data.csv'}
+    processor.isp_retriever.get_isp_rules = MagicMock(return_value={})
+    processor.pipeline.execute.side_effect = DataProcessingError('Dataset processing failed: prompt rules unavailable')
+    processor._save_to_ckan = MagicMock()
+    processor.slack = MagicMock()
+
+    success, message = processor.process_event({'resource_id': '123', 'package_id': 'pkg123'})
+
+    assert not success
+    assert 'prompt rules unavailable' in message
+    processor._save_to_ckan.assert_not_called()
+    processor.slack.post_to_slack_channel.assert_called_once()
+
+
 def test_process_event_uses_dataset_id_for_isp_lookup(mock_config, mock_pipeline_factory, mock_ckan_client):
     processor = EventProcessor()
     processor.ckan.resource_show.return_value = {'download_url': 'http://example.com/data.csv', 'name': 'data.csv'}

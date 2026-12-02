@@ -1,6 +1,7 @@
 import pytest
 import json
 from unittest.mock import patch, mock_open
+from gspread.exceptions import WorksheetNotFound
 from src.shared.utils.isp_retrieval import ISPRetriever
 
 
@@ -258,7 +259,9 @@ def test_google_sheets_isp_strategy():
     def get_worksheet(name):
         if name == 'ReadMe':
             return mock_readme_worksheet
-        return mock_worksheet
+        if name == 'Data & Information Types Dataset':
+            return mock_worksheet
+        raise WorksheetNotFound(name)
 
     mock_spreadsheet.worksheet.side_effect = get_worksheet
 
@@ -277,9 +280,11 @@ def test_google_sheets_isp_strategy():
     assert (
         isps['Afghanistan']['low_no_sensitivity']
         == '- HNO data (Category: Who does What Where (3W), Lowest Disaggregation Level: Admin 1)\n'
+        '-- Definitions: HNO = Humanitarian Needs Overview\n'
     )
     assert isps['Afghanistan']['sensitivity_rules']['LOW/NON_SENSITIVE']['data and information type'] == [
         '- HNO data (Category: Who does What Where (3W), Lowest Disaggregation Level: Admin 1)\n'
+        '-- Definitions: HNO = Humanitarian Needs Overview\n'
     ]
 
     # Default is parsed from the sheet
@@ -288,7 +293,36 @@ def test_google_sheets_isp_strategy():
     assert isps['default']['sensitivity_rules']['SEVERE_SENSITIVE']['data and information type'] == [
         '- SEA/GBV data (Category: Accountability to Affected Populations (AAP), '
         'Lowest Disaggregation Level: Community)\n'
+        '-- Definitions: AAP = Accountability to Affected Populations, SEA = Sexual Exploitation and Abuse, '
+        'GBV = Gender Based Violence\n'
     ]
+
+
+def test_google_sheets_isp_strategy_reads_acronyms_from_readme_isp():
+    """In the prompts spreadsheet the acronyms live in the readme_isp tab (FR-SDD-073)."""
+    from src.infrastructure.external.isp_strategies import GoogleSheetsISPStrategy
+    from unittest.mock import MagicMock
+
+    readme_isp = MagicMock()
+    readme_isp.get_all_values.return_value = [
+        ['Acronyms and abbreviations used in Data / Information types', ''],
+        ['HNO', 'Humanitarian Needs Overview'],
+    ]
+    data = MagicMock()
+    data.get_all_values.return_value = [
+        ['Country', 'Sensitivity Level', 'Data / Information Type', 'Category', 'Lowest Disaggregation'],
+        ['Afghanistan', 'low/no sensitivity', 'HNO data', '3W', 'Admin 1'],
+    ]
+    tabs = {'readme_isp': readme_isp, 'Data & Information Types Dataset': data}
+    mock_spreadsheet = MagicMock()
+    mock_spreadsheet.worksheet.side_effect = lambda name: tabs[name]
+    mock_client = MagicMock()
+    mock_client.open_by_url.return_value = mock_spreadsheet
+
+    with patch('src.infrastructure.external.google_sheets_client.get_gsheets', return_value=mock_client):
+        isps = GoogleSheetsISPStrategy().get_isps()
+
+    assert '-- Definitions: HNO = Humanitarian Needs Overview' in isps['Afghanistan']['low_no_sensitivity']
 
 
 def test_google_sheets_isp_strategy_filters_disabled_and_inactive():

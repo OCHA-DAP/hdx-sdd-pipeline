@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from src.application.process_dataset import ProcessDatasetUseCase
 from src.domain.entities import SheetReport, Column
 from src.domain.value_objects import PIIEntityType, SensitivityLevel
-from src.domain.exceptions import DataProcessingError
+from src.domain.exceptions import DataProcessingError, ExternalServiceError
 import pandas as pd
 
 
@@ -148,6 +148,21 @@ class TestProcessDatasetUseCase:
         # Should mark as UNKNOWN and sensitive on error
         assert result.columns[0].pii_classification.entity_type == PIIEntityType.UNKNOWN
         assert result.columns[0].pii_classification.sensitive is True
+
+    def test_execute_stops_before_loading_data_when_prompt_rules_unavailable(
+        self, use_case, mock_data_loader, mock_llm_provider, mock_prompt_manager
+    ):
+        """The sheet rules of the enabled steps are loaded first; if unavailable nothing else runs (FR-SDD-074)."""
+        mock_prompt_manager.preload.side_effect = ExternalServiceError('sheet unavailable')
+
+        with pytest.raises(DataProcessingError, match='sheet unavailable'):
+            use_case.execute(source='https://example.com/data.csv', is_url=True)
+
+        mock_prompt_manager.preload.assert_called_once_with(
+            ['pii_detection', 'pii_reflection', 'non_pii_classification', 'non_pii_classification/default']
+        )
+        mock_data_loader.load_from_url.assert_not_called()
+        mock_llm_provider.generate.assert_not_called()
 
     def test_classify_pii_sensitivity(self, use_case, mock_llm_provider):
         """Test PII sensitivity classification with sensitive PII entities (should NOT skip LLM)."""

@@ -9,6 +9,40 @@ src_path = Path(__file__).parent.parent / 'src'
 sys.path.insert(0, str(src_path))
 
 
+PROMPT_SHEET_HEADER = ['section_id', 'enabled', 'category', 'content']
+NON_PII_ROWS = [
+    ['10', 'TRUE', 'Administrative Levels Guidelines', 'Admin Level 2 (Second Subdivision): Districts or cities.'],
+    ['20', 'TRUE', 'Data Granularity', 'Household or Individual Data: Personally identifiable data.'],
+    ['30', 'TRUE', 'Specific Guidance for Classification', '3W/4W/5W tables are not contact lists.'],
+]
+# A few rows per tab of the "Prompts SDD dev" Google Sheet (FR-SDD-073)
+PROMPT_SHEET_ROWS = {
+    'personal_data_detection': [
+        ['1', 'TRUE', 'entities', 'PERSON_NAME, EMAIL_ADDRESS, PHONE_NUMBER'],
+        ['10', 'TRUE', 'DATE_OF_BIRTH', 'A date is None UNLESS it is a date of birth of a person.'],
+    ],
+    'personal_data_reflection': [
+        ['1', 'TRUE', 'Definition', 'NON_SENSITIVE if it cannot reasonably be used to identify individuals.'],
+        ['10', 'TRUE', 'Organization Email Audit', 'Organization email addresses are not personal data.'],
+    ],
+    'non_personal_data_classificatio': NON_PII_ROWS,
+    'non_personal_data_default_class': NON_PII_ROWS,
+    'readme': [['10', 'TRUE', 'Definition', 'Personal Data includes full names and personal email addresses.']],
+}
+
+
+@pytest.fixture(autouse=True)
+def prompt_sheet_rows(monkeypatch):
+    """Serve PROMPT_SHEET_ROWS instead of the real Google Sheet."""
+    from src.infrastructure.external.pii_prompt_strategy import SpreadsheetPromptStrategy
+
+    monkeypatch.setattr(
+        SpreadsheetPromptStrategy,
+        '_fetch_from_google_sheets',
+        lambda self: [PROMPT_SHEET_HEADER] + PROMPT_SHEET_ROWS[self.worksheet_name],
+    )
+
+
 @pytest.fixture
 def sample_column_data():
     """Sample column data for testing."""
