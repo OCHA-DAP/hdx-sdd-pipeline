@@ -1,7 +1,7 @@
 """config/config.py: Centralized configuration for the HDX SDD pipeline."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 from urllib.parse import urlparse
 import slack_sdk
@@ -12,6 +12,9 @@ from src.version import __version__
 logger = logging.getLogger(__name__)
 
 load_dotenv()
+
+# Spreadsheet with the prompt rules and the ISP rules (FR-SDD-073).
+DEFAULT_GOOGLE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1vbn0d3tqZB0dGJTUdBPfn-oRU9m7xPeIwjXH4HW0eYI/edit'
 
 
 @dataclass
@@ -45,23 +48,19 @@ class Config:
     README_SCAN = os.getenv('README_SCAN', 'true').lower() == 'true'
     CKAN_UPDATE = os.getenv('CKAN_UPDATE', 'true').lower() == 'true'
 
-    # GLiNER fast PII pre-scan (FR-SDD-057)
-    GLINER_SCAN: bool = os.getenv('GLINER_SCAN', 'false').lower() == 'true'
-    GLINER_MODEL: str = os.getenv('GLINER_MODEL', 'gliner-community/gliner_small-v2.5')
-    GLINER_THRESHOLD: float = float(os.getenv('GLINER_THRESHOLD', '0.9'))
-    GLINER_BATCH_SIZE: int = int(os.getenv('GLINER_BATCH_SIZE', '0'))
-
     # Directories
     OUTPUT_DIR: str = os.getenv('OUTPUT_DIR', '/tmp/reports')
     DOWNLOAD_DIR: str = os.getenv('DOWNLOAD_DIR', '/tmp/download')
 
-    # ISP Configuration
-    ISP_STRATEGY: str = os.getenv('ISP_STRATEGY', 'google_sheets')  # 'local' or 'google_sheets'
-    ISP_GOOGLE_SHEET_URL: str = os.getenv('ISP_GOOGLE_SHEET_URL', '')
-    ISP_LOCAL_JSON_PATH: str = os.getenv('ISP_LOCAL_JSON_PATH', 'data/isps.json')
+    # Google Sheets: one spreadsheet for prompt rules and ISP rules (FR-SDD-073). Empty means the default.
+    GOOGLE_SHEET_URL: str = field(default_factory=lambda: os.getenv('GOOGLE_SHEET_URL') or DEFAULT_GOOGLE_SHEET_URL)
     GOOGLE_SHEETS_PRIVATE_KEY: str = os.getenv('GOOGLE_SHEETS_PRIVATE_KEY', '')
     GOOGLE_SHEETS_CLIENT_EMAIL: str = os.getenv('GOOGLE_SHEETS_CLIENT_EMAIL', '')
     GOOGLE_SHEETS_TOKEN_URI: str = os.getenv('GOOGLE_SHEETS_TOKEN_URI', '')
+
+    # ISP Configuration
+    ISP_STRATEGY: str = os.getenv('ISP_STRATEGY', 'google_sheets')  # 'local' or 'google_sheets'
+    ISP_LOCAL_JSON_PATH: str = os.getenv('ISP_LOCAL_JSON_PATH', 'data/isps.json')
 
     # OpenAI
     OPENAI_ENDPOINT: str = os.getenv(

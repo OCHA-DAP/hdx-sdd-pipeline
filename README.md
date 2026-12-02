@@ -37,6 +37,9 @@ Required variables:
 - `AZURE_OPENAI_API_KEY`
 - `AZURE_OPENAI_ENDPOINT`
 - `PII_DETECT_MODEL`, `PII_REFLECT_MODEL`, `NON_PII_DETECT_MODEL`
+- `GOOGLE_SHEETS_PRIVATE_KEY`, `GOOGLE_SHEETS_CLIENT_EMAIL` (service account with read access to the prompts sheet)
+
+Optional: `GOOGLE_SHEET_URL` (defaults to the "Prompts SDD dev" sheet, which holds the prompt rules and the ISP rules)
 
 ### Running the Pipeline
 

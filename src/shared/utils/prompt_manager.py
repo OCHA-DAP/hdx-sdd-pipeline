@@ -2,7 +2,7 @@
 
 import logging
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Iterable, Optional
 from jinja2 import Environment, FileSystemLoader, TemplateNotFound
 import re
 
@@ -18,12 +18,13 @@ class PromptManager:
     of each prompt category.
     """
 
-    def __init__(self, prompts_dir: str = 'src/prompts'):
+    def __init__(self, prompts_dir: str = 'src/prompts', store: Optional[Any] = None):
         """
         Initialize prompt manager.
 
         Args:
             prompts_dir: Directory containing prompt templates
+            store: Redis key-value store that keeps a backup copy of the prompt rules
         """
         self.prompts_dir = Path(prompts_dir)
 
@@ -31,6 +32,44 @@ class PromptManager:
             raise FileNotFoundError(f'Prompts directory not found: {self.prompts_dir}')
 
         self.env = Environment(loader=FileSystemLoader(str(self.prompts_dir)), trim_blocks=True, lstrip_blocks=True)
+        self.store = store
+
+        # Cache of SpreadsheetPromptStrategy per category
+        self._spreadsheet_strategies: Dict[str, Any] = {}
+
+    def _get_spreadsheet_strategy(self, prompt_name: str):
+        """Lazy load the SpreadsheetPromptStrategy of a prompt category (None if it has no sheet tab)."""
+        if prompt_name not in self._spreadsheet_strategies:
+            from src.infrastructure.external.pii_prompt_strategy import (
+                SpreadsheetPromptStrategy,
+            )
+
+            # Map category names to worksheet names (FR-SDD-073)
+            category_mapping = {
+                'pii_detection': 'personal_data_detection',
+                'pii_reflection': 'personal_data_reflection',
+                'non_pii_classification': 'non_personal_data_classificatio',
+                'non_pii_classification/default': 'non_personal_data_default_class',
+                'readme_scan': 'readme',
+            }
+            ws_name = category_mapping.get(prompt_name)
+            self._spreadsheet_strategies[prompt_name] = (
+                SpreadsheetPromptStrategy(worksheet_name=ws_name, store=self.store) if ws_name else None
+            )
+
+        return self._spreadsheet_strategies[prompt_name]
+
+    def preload(self, prompt_names: Iterable[str]) -> None:
+        """
+        Load the Google Sheet rules of the given prompt categories (FR-SDD-074).
+
+        Raises:
+            ExternalServiceError: If a worksheet can't be read and there is no backup copy
+        """
+        for prompt_name in prompt_names:
+            strategy = self._get_spreadsheet_strategy(prompt_name)
+            if strategy:
+                strategy.load_rules()
 
     def get_latest_version(self, prompt_name: str) -> Optional[str]:
         """
@@ -83,9 +122,18 @@ class PromptManager:
 
         Raises:
             FileNotFoundError: If template not found
+            ExternalServiceError: If the Google Sheet rules can't be loaded
         """
         if context is None:
             context = {}
+
+        # Fetch active rules from the Google Sheet strategy if not manually passed
+        if 'active_rules' not in context:
+            strategy = self._get_spreadsheet_strategy(prompt_name)
+            if strategy:
+                rules = strategy.load_rules()
+                if rules:
+                    context['active_rules'] = rules
 
         # Auto-detect latest version if not specified
         if version is None or version == 'latest':

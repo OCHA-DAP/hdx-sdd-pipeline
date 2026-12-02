@@ -844,6 +844,8 @@ src/prompts/
 
 **Versioning**: Multiple versions can coexist, allowing A/B testing and gradual rollout
 
+**Prompt rules from Google Sheets** (FR-SDD-073, FR-SDD-074): the latest template of each prompt keeps the structure, and its rules (`active_rules`) come from a tab of the sheet at `GOOGLE_SHEET_URL`: `pii_detection` → `personal_data_detection`, `pii_reflection` → `personal_data_reflection`, `non_pii_classification` → `non_personal_data_classificatio`, `non_pii_classification/default` → `non_personal_data_default_class`, `readme_scan` → `readme`. `SpreadsheetPromptStrategy` (`src/infrastructure/external/pii_prompt_strategy.py`) reads each tab once per worker and saves a 30-day backup copy in Redis. Before any LLM call, `ProcessDatasetUseCase.execute()` preloads the rules of the enabled steps; if a tab and its backup are both unavailable, the resource is not processed.
+
 ---
 
 ## ISP Rules System
@@ -1294,9 +1296,9 @@ To improve classification accuracy, the PII reflection and non-PII classificatio
 
 The following templates are used when rendering metadata-aware prompts:
 
-*   **PII Reflection**: `src/prompts/pii_reflection/v4.jinja` (automatically selected as the latest version)
-*   **Standard Non-PII**: `src/prompts/non_pii_classification/v3.jinja` (automatically selected as the latest version)
-*   **Default Non-PII**: `src/prompts/non_pii_classification/default/v1.jinja` (automatically selected as the latest version in the dedicated `default` subdirectory when country is `'default'`)
+*   **PII Reflection**: `src/prompts/pii_reflection/v5.jinja` (automatically selected as the latest version)
+*   **Standard Non-PII**: `src/prompts/non_pii_classification/v5.jinja` (automatically selected as the latest version)
+*   **Default Non-PII**: `src/prompts/non_pii_classification/default/v4.jinja` (automatically selected as the latest version in the dedicated `default` subdirectory when country is `'default'`)
 
 ### Example Rendered Metadata Snippet
 

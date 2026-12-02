@@ -70,7 +70,6 @@ dependencies = [
     "dotenv>=0.9.9",
     "fastapi>=0.128.0",
     "flake8>=7.3.0",
-    "gliner>=0.2.0",
     "gspread",
     "hdx-redis-lib",
     "jinja2>=3.1.6",

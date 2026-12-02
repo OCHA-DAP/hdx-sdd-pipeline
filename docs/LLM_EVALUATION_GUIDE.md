@@ -85,6 +85,10 @@ Add the following configuration to `.env`:
 AZURE_OPENAI_API_KEY="your-azure-openai-api-key"
 AZURE_OPENAI_ENDPOINT="https://your-resource.cognitiveservices.azure.com/"
 
+# Google Sheets: the prompt rules are read from the sheet (service account needs read access)
+GOOGLE_SHEETS_PRIVATE_KEY="your-service-account-private-key"
+GOOGLE_SHEETS_CLIENT_EMAIL="your-service-account@your-project.iam.gserviceaccount.com"
+
 # Model Configuration
 PII_DETECT_MODEL="gpt-4.1-nano"
 PII_REFLECT_MODEL="gpt-4.1-nano"

@@ -47,6 +47,7 @@ SEVERE SENSITIVE:
 - Location and identity of displaced individuals or vulnerable groups
 - Raw data from feedback or complaints mechanisms{% endif %}
 
+
 Specific Guidance for Classification:
 - **3W/4W/5W Operational Presence**: A dataset showing which organizations are working in which locations (e.g. columns like Organization Name, Org Acronym, Activity, Location/State/Locality) is a standard operational presence table. Do NOT classify it under "Organization contact and mailing lists" unless it actually contains personal/professional contact information of individuals (e.g. personal email addresses, phone numbers, contact names). General organization lists are not sensitive unless they specify highly restricted coordinates or operational limits.
 - **Population Statistics vs Needs Assessments**: General aggregated statistics (such as count of displaced people/IDPs, number of beneficiaries, or population totals) at Admin Level 2 or higher are general population indicators. They are NOT "humanitarian needs assessments" or "monitoring/survey data" and should not be classified as sensitive on that basis.
@@ -65,6 +66,7 @@ Metadata:
 {% if resource_name %}* Resource Name: {{ resource_name }}{% endif %}
 {% if resource_description %}* Resource Description: {{ resource_description }}{% endif %}
 {% endif %}
+
 
 Table:
 {{ table_markdown }}

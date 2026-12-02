@@ -172,19 +172,6 @@ Any new feature request for this project must follow this order:
 - [x] FR-SDD-056: Output tokens for non-PII classification configuration.
   - Expected behavior: The output tokens (`max_tokens`) used for non-PII classification must be a minimum of 2000 output tokens. If the number of columns in the resource (sheet report) multiplied by 5 is greater than 2000, then use that number (`n_columns * 5`) as the output tokens (`max_tokens`).
 
-- [x] FR-SDD-057: GLiNER fast PII pre-scan.
-  - Expected behavior: Before the LLM-based PII classification step, the pipeline must run a fast, local GLiNER model scan over **all columns** of every data sheet to detect personal names, email addresses, and exact street addresses. If any are found, the sheet is immediately flagged as `personal_data_sensitive=True` with `personal_data_classification.sensitivity=SEVERE_SENSITIVE`, column-level sensitive flags are set, and the LLM PII classification and reflection steps are **skipped** (reusing the existing early-exit pattern). Non-PII classification continues normally. The scan must:
-    - Load the GLiNER model (`gliner-community/gliner_small-v2.5` by default) once on first use and reuse it for all subsequent scans.
-    - Process columns by extracting unique non-empty values (optionally capped at `GLINER_BATCH_SIZE` if greater than 0, defaulting to 0 for unlimited to scan all unique values), concatenating them into text chunks of at most 2000 characters, and running GLiNER prediction on each chunk.
-    - Stop scanning a column as soon as a PII entity is detected in that column (early-exit).
-    - Map the dominant detected entity label in a column to a `PIIEntityType` and assign it to the column's `pii_classification.entity_type` field.
-    - Apply an email regex fast-path to detect email addresses without invoking the GLiNER model.
-    - Support non-Western (Arabic, Chinese, Cyrillic, etc.) names via the multilingual mGLiNER architecture.
-    - Be individually switchable via a `GLINER_SCAN` configuration flag (default `false`).
-    - Expose `GLINER_THRESHOLD` (default `0.7`), `GLINER_MODEL`, and `GLINER_BATCH_SIZE` (default `0` for unlimited) as environment-driven configuration settings.
-    - Record GLiNER scan evidence (column, row index, matched text, label, score) in the sheet report for auditability.
-    - Provide a complete, non-truncated explanation detailing the hits grouped by column (e.g. `'col': label ×count`).
-
 - [x] FR-SDD-069: Enhanced PII detection and phone number false positive mitigation.
   - Expected behavior: The PII detection prompt and/or pipeline must prevent false positive classification of short/geographic area codes (e.g., FAOSTAT numeric area codes like 206, country codes, or other regional identifiers) as PHONE_NUMBER. Specifically:
     1. A PHONE_NUMBER must represent actual telephone numbers, which are typically longer and formatted with country codes or local prefixes. Short numeric identifiers, region codes, and FAOSTAT area codes (e.g., Sudan former 206) are not PHONE_NUMBER.
@@ -234,6 +221,12 @@ Any new feature request for this project must follow this order:
     re-identification via email" criterion. This mirrors
     the exclusion already applied in the README scan prompt (FR-SDD-059) but was missing from the table-level
     reflection path that most data-column emails actually go through.
+
+- [x] FR-SDD-073: Prompt rules from Google Sheets.
+  - Expected behavior: The latest templates of the five prompts (`pii_detection`, `pii_reflection`, `non_pii_classification`, `non_pii_classification/default`, `readme_scan`) take their rule text from the tabs `personal_data_detection`, `personal_data_reflection`, `non_personal_data_classificatio`, `non_personal_data_default_class` and `readme` (or a longer tab name starting with these) of the sheet at `GOOGLE_SHEET_URL` (default `https://docs.google.com/spreadsheets/d/1vbn0d3tqZB0dGJTUdBPfn-oRU9m7xPeIwjXH4HW0eYI/edit`), which also holds the ISP rules and replaces `ISP_GOOGLE_SHEET_URL`. Enabled rows (`section_id`, `enabled`, `category`, `content`) are used in `section_id` order and placed by `category` (`entities`, `Definition`, `Administrative Levels Guidelines`, `Data Granularity`; any other category is a rule). Detection needs an `entities` row and reflection a `Definition` row. Prompt wording described by earlier prompt requirements (e.g. sample confirmation, phone-number false positives, organization emails) is now maintained in the sheet.
+
+- [x] FR-SDD-074: Prompt rules loading when the sheet is unavailable.
+  - Expected behavior: Each worker reads a tab once and keeps it in memory; each successful read is also saved in Redis for 30 days (key per spreadsheet ID and tab). Before any LLM call for a resource, the rules of all enabled steps are loaded. If a tab can't be read or is invalid, the Redis copy is used; without it, the resource is not processed: nothing is written to CKAN, the Slack processing-error alert (FR-SDD-050) is sent, and the event is not retried.
 
 ## Notes for implementers
 

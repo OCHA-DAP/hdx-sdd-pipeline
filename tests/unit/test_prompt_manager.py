@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from jinja2 import TemplateNotFound
 
+from src.domain.exceptions import ExternalServiceError
 from src.shared.utils.prompt_manager import PromptManager
 
 
@@ -81,13 +82,21 @@ class TestPromptManager:
 
             manager = PromptManager()
 
-            # Mock get_latest_version to return v1
-            with patch.object(manager, 'get_latest_version', return_value='v1'):
-                prompt = manager.get_prompt('pii_detection', context={'key': 'value'})
+            mock_strategy = Mock()
+            mock_strategy.load_rules.return_value = [{'section_id': 1, 'content': 'Rule 1'}]
+
+            # Mock get_latest_version to return v1 and mock strategy
+            with (
+                patch.object(manager, 'get_latest_version', return_value='v1'),
+                patch.object(manager, '_get_spreadsheet_strategy', return_value=mock_strategy),
+            ):
+                prompt = manager.get_prompt('non_pii_classification', context={'key': 'value'})
 
                 assert prompt == 'Rendered Prompt'
-                mock_env_instance.get_template.assert_called_with('pii_detection/v1.jinja')
-                mock_template.render.assert_called_with(key='value')
+                mock_env_instance.get_template.assert_called_with('non_pii_classification/v1.jinja')
+                called_kwargs = mock_template.render.call_args[1]
+                assert called_kwargs.get('key') == 'value'
+                assert 'active_rules' in called_kwargs
 
     @patch('src.shared.utils.prompt_manager.Path.exists', return_value=True)
     def test_get_prompt_with_explicit_version(self, mock_exists):
@@ -101,10 +110,10 @@ class TestPromptManager:
 
             manager = PromptManager()
 
-            prompt = manager.get_prompt('pii_detection', version='v2')
+            prompt = manager.get_prompt('non_pii_classification', version='v2')
 
             assert prompt == 'V2 Prompt'
-            mock_env_instance.get_template.assert_called_with('pii_detection/v2.jinja')
+            mock_env_instance.get_template.assert_called_with('non_pii_classification/v2.jinja')
 
     @patch('src.shared.utils.prompt_manager.Path.exists', return_value=True)
     def test_get_prompt_not_found(self, mock_exists):
@@ -117,7 +126,7 @@ class TestPromptManager:
 
             with patch.object(manager, 'get_latest_version', return_value='v1'):
                 with pytest.raises(FileNotFoundError, match='Template not found'):
-                    manager.get_prompt('pii_detection')
+                    manager.get_prompt('non_pii_classification')
 
     @patch('src.shared.utils.prompt_manager.Path.exists', return_value=True)
     def test_get_prompt_render_error(self, mock_exists):
@@ -133,7 +142,7 @@ class TestPromptManager:
 
             with patch.object(manager, 'get_latest_version', return_value='v1'):
                 with pytest.raises(ValueError, match='Render error'):
-                    manager.get_prompt('pii_detection')
+                    manager.get_prompt('non_pii_classification')
 
     @patch('src.shared.utils.prompt_manager.Path.exists', return_value=True)
     def test_get_prompt_no_versions(self, mock_exists):
@@ -143,4 +152,27 @@ class TestPromptManager:
 
             with patch.object(manager, 'get_latest_version', return_value=None):
                 with pytest.raises(FileNotFoundError, match='No versions found'):
-                    manager.get_prompt('pii_detection')
+                    manager.get_prompt('non_pii_classification')
+
+    def test_get_prompt_places_sheet_rules_by_category(self):
+        """Entities and definitions get their own block; other categories form the rules list (FR-SDD-073)."""
+        manager = PromptManager()
+
+        detection = manager.get_prompt('pii_detection', context={'column_name': 'Phone', 'sample_values': []})
+        reflection = manager.get_prompt('pii_reflection', context={'table_markdown': '| a |'})
+
+        assert '\nPERSON_NAME, EMAIL_ADDRESS, PHONE_NUMBER\n' in detection
+        assert '- A date is None UNLESS it is a date of birth of a person.' in detection
+        definitions, rules = reflection.split('A dataset is considered:')[1].split('Important rules:')
+        assert '- NON_SENSITIVE if it cannot reasonably be used' in definitions
+        assert '- Organization email addresses are not personal data.' in rules
+
+    def test_preload_raises_when_sheet_rules_are_unavailable(self):
+        """Preload fails when a worksheet can't be read and has no backup copy (FR-SDD-074)."""
+        manager = PromptManager()
+        strategy = Mock()
+        strategy.load_rules.side_effect = ExternalServiceError('sheet unavailable')
+
+        with patch.object(manager, '_get_spreadsheet_strategy', return_value=strategy):
+            with pytest.raises(ExternalServiceError):
+                manager.preload(['pii_detection'])
