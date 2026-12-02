@@ -4,8 +4,8 @@ import logging
 from typing import Optional, Any
 
 from src.application.process_dataset import ProcessDatasetUseCase
-from src.infrastructure.data_loader import SmartDataLoader
 from src.infrastructure.openai_provider import OpenAIProvider
+from src.infrastructure.data_loader import SmartDataLoader
 from src.shared.utils.prompt_manager import PromptManager
 from config.config import Config
 
@@ -47,7 +47,7 @@ class PipelineFactory:
 
         Args:
             sample_size: Number of samples per column
-            store: RedisKeyValueStore or cache store instance for prompt caching
+            store: Redis key-value store that keeps a backup copy of the prompt rules
 
         Returns:
             Configured ProcessDatasetUseCase instance

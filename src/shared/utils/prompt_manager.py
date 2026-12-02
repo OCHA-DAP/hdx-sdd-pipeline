@@ -24,7 +24,7 @@ class PromptManager:
 
         Args:
             prompts_dir: Directory containing prompt templates
-            store: RedisKeyValueStore or cache store instance for prompt caching
+            store: Redis key-value store that keeps a backup copy of the prompt rules
         """
         self.prompts_dir = Path(prompts_dir)
 

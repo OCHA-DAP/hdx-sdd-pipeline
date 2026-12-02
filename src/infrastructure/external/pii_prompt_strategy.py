@@ -52,13 +52,11 @@ class SpreadsheetPromptStrategy:
         worksheet_name: str,
         spreadsheet_url: Optional[str] = None,
         store: Optional[Any] = None,
-        cache_key: Optional[str] = None,
     ):
         self.worksheet_name = worksheet_name
         self.spreadsheet_url = spreadsheet_url or get_config().GOOGLE_SHEET_URL
         self.store = store
-        self.cache_key = cache_key or f'prompt_cache_{worksheet_name}'
-        self.rules_cache_key = f'{self.cache_key}_rules:{_spreadsheet_id(self.spreadsheet_url)}'
+        self.rules_cache_key = f'prompt_cache_{worksheet_name}_rules:{_spreadsheet_id(self.spreadsheet_url)}'
         self._cached_rules: Optional[List[Dict[str, Any]]] = None
 
     def _matches_worksheet_name(self, title: str) -> bool:
@@ -79,7 +77,7 @@ class SpreadsheetPromptStrategy:
                 worksheet = spreadsheet.worksheet(self.worksheet_name)
                 return worksheet.get_all_values()
             except Exception:
-                # Alias / fuzzy lookup fallback
+                # Prefix lookup fallback
                 matching_ws = [w for w in spreadsheet.worksheets() if self._matches_worksheet_name(w.title)]
                 if matching_ws:
                     return matching_ws[0].get_all_values()
@@ -88,24 +86,24 @@ class SpreadsheetPromptStrategy:
             logger.warning(f'Failed to fetch prompt rules from Google Sheet ({self.worksheet_name}): {e}')
             return None
 
-    def load_rows(self, force_refresh: bool = False) -> Optional[List[List[Any]]]:
+    def load_rows(self) -> Optional[List[List[Any]]]:
         """Fetch the raw rows of the worksheet from Google Sheets."""
         values = self._fetch_from_google_sheets()
         if values:
             logger.info(f'Loaded prompt rules for "{self.worksheet_name}" from Google Sheets.')
         return values
 
-    def load_rules(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
+    def load_rules(self) -> List[Dict[str, Any]]:
         """
         Return the rules from memory, else from Google Sheets, else from the Redis backup copy.
 
         Raises:
             ExternalServiceError: If the worksheet can't be read or is invalid and there is no backup copy
         """
-        if self._cached_rules is not None and not force_refresh:
+        if self._cached_rules is not None:
             return self._cached_rules
 
-        parsed_rules = self._parse_rules(self.load_rows(force_refresh=force_refresh))
+        parsed_rules = self._parse_rules(self.load_rows())
         if parsed_rules:
             self._save_backup(parsed_rules)
         else:
@@ -134,24 +132,20 @@ class SpreadsheetPromptStrategy:
             return []
 
         content_idx = header.index('content')
-        enabled_idx = header.index('enabled') if 'enabled' in header else None
-        section_id_idx = header.index('section_id') if 'section_id' in header else None
-        category_idx = header.index('category') if 'category' in header else None
+        enabled_idx = header.index('enabled')
+        section_id_idx = header.index('section_id')
+        category_idx = header.index('category')
         qa_notes_idx = header.index('qa_notes') if 'qa_notes' in header else None
 
         # Filter enabled
-        if enabled_idx is not None:
-            rows = [
-                r
-                for r in rows
-                if enabled_idx < len(r) and r[enabled_idx] not in (None, False, 'False', 'false', 0, '0', 'FALSE')
-            ]
+        rows = [
+            r
+            for r in rows
+            if enabled_idx < len(r) and r[enabled_idx] not in (None, False, 'False', 'false', 0, '0', 'FALSE')
+        ]
 
         # Sort strictly by section_id
-        if section_id_idx is not None:
-            rows = sorted(
-                rows, key=lambda r: _parse_section_id(r[section_id_idx]) if section_id_idx < len(r) else (2, '')
-            )
+        rows = sorted(rows, key=lambda r: _parse_section_id(r[section_id_idx]) if section_id_idx < len(r) else (2, ''))
 
         parsed_rules = []
         for r in rows:
@@ -159,9 +153,9 @@ class SpreadsheetPromptStrategy:
                 rule_text = str(r[content_idx]).strip().replace('\\n', '\n')
                 if rule_text:
                     rule_obj = {'content': rule_text}
-                    if section_id_idx is not None and section_id_idx < len(r):
+                    if section_id_idx < len(r):
                         rule_obj['section_id'] = r[section_id_idx]
-                    if category_idx is not None and category_idx < len(r):
+                    if category_idx < len(r):
                         rule_obj['category'] = str(r[category_idx] or '').strip()
                     if qa_notes_idx is not None and qa_notes_idx < len(r):
                         rule_obj['qa_notes'] = r[qa_notes_idx]
